@@ -521,7 +521,7 @@
               <div class="form-group full">
                 <label>Google Apps Script Web App URL (/exec)</label>
                 <input id="setScriptUrl" class="input" placeholder="https://script.google.com/macros/s/.../exec" />
-                <span style="font-size:11.5px; color:var(--muted);">Blank chhodne par offline local mode mein chalega. Code.gs deploy karke URL paste karein.</span>
+                <span style="font-size:11.5px; color:var(--muted);">Customer QR par live data ke liye yahi URL code mein DEFAULT_SCRIPT_URL par bhi paste karein.</span>
               </div>
             </div>
             <div style="display:flex; gap:10px; margin-top:18px; flex-wrap:wrap;">
@@ -611,11 +611,11 @@
 
 <script>
   // =========================================================================
-  // 1. APNA APPS SCRIPT URL & KEYGEN SETTINGS YAHAN SET KAREIN
+  // 1. APNA APPS SCRIPT URL (/exec) YAHAN PASTE KAREIN (BAHUT ZAROORI)
   // =========================================================================
-  const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwamTywbcRh_rJQF-jqVEJzoHRs0lDW9UU6nGXfe_WVBojc-rL2GfN51Qg1b481mo1rZA/exec";              // Apna deployed Apps Script /exec URL yahan dalein
-  const LICENSE_SECRET = "SALONPRO#2026";     // Aapki existing keygen.html se exact match karega
-  const DEVELOPER_WHATSAPP = "91XXXXXXXXXX";  // Apna 12-digit WhatsApp number (91 ke saath)
+  const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwamTywbcRh_rJQF-jqVEJzoHRs0lDW9UU6nGXfe_WVBojc-rL2GfN51Qg1b481mo1rZA/exec";              // <--- Apna deployed Apps Script /exec URL yahan paste karein!
+  const LICENSE_SECRET = "SALONPRO#2026";     // keygen.html se exact match karega
+  const DEVELOPER_WHATSAPP = "918368853827";  // Apna 12-digit WhatsApp number (91 ke saath)
 
   const STORAGE_KEY = "aquaflow_ro_manager_v1";
   const LICENSE_STORAGE_KEY = "aquaflow_pro_license_key";
@@ -627,6 +627,7 @@
   let currentCustFilter = "active";
   let lastLocalMutationAt = 0;
   let isSyncInFlight = false;
+  let initialCloudSyncDone = false;
   let publicFormMounted = false;
 
   let state = {
@@ -658,6 +659,8 @@
   const nowTimeStr = () => new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
   const getBaseUrl = () => window.location.href.split("?")[0];
   const getScriptUrl = () => (state.settings.scriptUrl || DEFAULT_SCRIPT_URL || "").trim();
+  const normPhone = (val) => String(val || "").replace(/\D/g, "").slice(-10);
+  const isCustActive = (c) => String(c.status || "Active").trim().toLowerCase() === "active";
 
   function escHtml(str) {
     return String(str ?? "")
@@ -689,10 +692,9 @@
   function verifyLicenseKey(rawKey) {
     const cleaned = String(rawKey || "").trim().toUpperCase();
     const parts = cleaned.split("-");
-    if (parts.length !== 4) return { valid: false, reason: "Invalid Key Format. (Example: SLN-AURA-LIFE-XXXXXX)" };
+    if (parts.length !== 4) return { valid: false, reason: "Invalid Key Format. (Example: WTR-HIMA-LIFE-XXXXXX)" };
 
     const [prefix, code, exp, sig] = parts;
-    // WTR aur SLN dono prefix accept honge taaki aapka existing keygen.html bina change ke chale
     if ((prefix !== "WTR" && prefix !== "SLN") || !/^[A-Z0-9]{2,8}$/.test(code)) {
       return { valid: false, reason: "Invalid License Key prefix/code." };
     }
@@ -843,13 +845,14 @@
     const txt = document.getElementById("syncText");
 
     if (!url) {
+      initialCloudSyncDone = true;
       if (dot) dot.classList.add("offline");
       if (txt) txt.textContent = "Local Live Mode";
       if (manual) showToast("Settings mein Apps Script URL dalein.");
-      return;
+      return false;
     }
 
-    if (!manual && (isSyncInFlight || (Date.now() - lastLocalMutationAt < 5000))) return;
+    if (!manual && (isSyncInFlight || (Date.now() - lastLocalMutationAt < 5000))) return false;
 
     isSyncInFlight = true;
     const syncStartedAt = Date.now();
@@ -857,7 +860,7 @@
     try {
       const res = await fetch(url + "?action=get_all&_t=" + syncStartedAt);
       const data = await res.json();
-      if (!manual && lastLocalMutationAt > syncStartedAt) return;
+      if (!manual && lastLocalMutationAt > syncStartedAt) return false;
 
       if (data && data.status === "ok") {
         if (Array.isArray(data.customers)) state.customers = data.customers;
@@ -866,18 +869,22 @@
         if (Array.isArray(data.requests)) state.requests = data.requests;
         if (data.settings) state.settings = { ...state.settings, ...data.settings, scriptUrl: url };
         saveStateLocal();
+        initialCloudSyncDone = true;
         refreshCurrentMode(false);
         if (dot) dot.classList.remove("offline");
         if (txt) txt.textContent = "Cloud Live Sync ✓";
         if (manual) showToast("Google Sheets synced!");
+        return true;
       }
     } catch (err) {
+      initialCloudSyncDone = true;
       if (dot) dot.classList.add("offline");
       if (txt) txt.textContent = "Sync Offline";
       if (manual) showToast("Cloud sync error.");
     } finally {
       isSyncInFlight = false;
     }
+    return false;
   }
 
   window.addEventListener("storage", (e) => {
@@ -946,7 +953,7 @@
     const retToday = todayDelivs.reduce((s, d) => s + Number(d.returned || 0), 0);
     const valToday = todayDelivs.reduce((s, d) => s + Number(d.amount || 0), 0);
 
-    const activeCusts = state.customers.filter(c => c.status === "Active");
+    const activeCusts = state.customers.filter(isCustActive);
     const totalEmptyOut = activeCusts.reduce((s, c) => s + Math.max(0, Number(c.emptyJars || 0)), 0);
     const highEmptyCusts = activeCusts.filter(c => Number(c.emptyJars || 0) >= 3).length;
     const totalPending = activeCusts.reduce((s, c) => s + Math.max(0, Number(c.pendingBalance || 0)), 0);
@@ -981,7 +988,7 @@
     `).join("");
 
     const q = (document.getElementById("delivSearch").value || "").toLowerCase().trim();
-    let list = state.customers.filter(c => c.status === "Active");
+    let list = state.customers.filter(isCustActive);
     if (currentRouteFilter !== "All") list = list.filter(c => c.route === currentRouteFilter);
     if (q) {
       list = list.filter(c =>
@@ -1014,7 +1021,7 @@
               <span class="badge badge-blue">${escHtml(c.route)}</span>
               ${todayStat.delivered > 0 ? `<span class="badge badge-green">✓ Today: +${todayStat.delivered} Del / ${todayStat.returned} Ret</span>` : ''}
             </div>
-            <div class="deliv-sub">${escHtml(c.address || 'No address')} • ${escHtml(c.phone)} • ${formatINR(c.rate)}/jar</div>
+            <div class="deliv-sub">${escHtml(c.address || 'No address')} • ${escHtml(normPhone(c.phone))} • ${formatINR(c.rate)}/jar</div>
             <div class="deliv-stats">
               ${emptyBadge}
               <span class="badge badge-gray">📅 Month: ${monthJars} jars</span>
@@ -1056,7 +1063,7 @@
       time: nowTimeStr(),
       customerId: c.id,
       customerName: c.name,
-      phone: c.phone,
+      phone: normPhone(c.phone),
       route: c.route,
       delivered: deliveredQty,
       returned: returnedQty,
@@ -1123,8 +1130,8 @@
   function renderCustomersView() {
     const q = (document.getElementById("custSearch").value || "").toLowerCase().trim();
     let list = state.customers.filter(c => {
-      if (currentCustFilter === "inactive") return c.status !== "Active";
-      if (c.status !== "Active") return false;
+      if (currentCustFilter === "inactive") return !isCustActive(c);
+      if (!isCustActive(c)) return false;
       if (currentCustFilter === "due") return Number(c.pendingBalance || 0) > 0;
       if (currentCustFilter === "empty") return Number(c.emptyJars || 0) >= 3;
       return true;
@@ -1151,7 +1158,7 @@
         <tr>
           <td>
             <strong>${escHtml(c.name)}</strong>
-            <div style="font-size:12px; color:var(--muted);">${escHtml(c.phone)} • ${escHtml(c.route)}</div>
+            <div style="font-size:12px; color:var(--muted);">${escHtml(normPhone(c.phone))} • ${escHtml(c.route)}</div>
           </td>
           <td>
             <strong>${formatINR(c.rate)}/jar</strong>
@@ -1181,7 +1188,7 @@
       document.getElementById("custModalTitle").textContent = "Edit Customer";
       document.getElementById("custId").value = c.id;
       document.getElementById("custName").value = c.name;
-      document.getElementById("custPhone").value = c.phone;
+      document.getElementById("custPhone").value = normPhone(c.phone);
       document.getElementById("custRoute").value = c.route;
       document.getElementById("custAddress").value = c.address || "";
       document.getElementById("custRate").value = c.rate;
@@ -1208,7 +1215,7 @@
     const rec = {
       id: id || "CUST" + Date.now(),
       name: document.getElementById("custName").value.trim(),
-      phone: document.getElementById("custPhone").value.replace(/\D/g, "").slice(-10),
+      phone: normPhone(document.getElementById("custPhone").value),
       route: document.getElementById("custRoute").value,
       address: document.getElementById("custAddress").value.trim(),
       rate: Number(document.getElementById("custRate").value || 30),
@@ -1287,7 +1294,7 @@
     const mJars = getCustomerMonthJars(c.id);
     const upi = state.settings.upiId ? `\n💳 UPI ID: *${state.settings.upiId}*` : "";
     const msg = `Namaste ${c.name},\n*${state.settings.plantName}* ki taraf se aapka RO Water Jar hisaab:\n\n• Is Mahine ke Jars: *${mJars} Jars* (${formatINR(c.rate)}/jar)\n• Total Balance Due: *${formatINR(c.pendingBalance)}*\n• Empty Jars Aapke Paas: *${c.emptyJars} Jars*${upi}\n\nKripya payment karke confirm karein. Dhanyawad!`;
-    window.open(`https://wa.me/91${c.phone}?text=${encodeURIComponent(msg)}`, "_blank");
+    window.open(`https://wa.me/91${normPhone(c.phone)}?text=${encodeURIComponent(msg)}`, "_blank");
   }
 
   // ==================== REQUESTS & LEDGER ====================
@@ -1301,7 +1308,7 @@
     tbody.innerHTML = state.requests.map(r => `
       <tr>
         <td><strong>${formatINDate(r.date)}</strong><div style="font-size:12px; color:var(--muted);">${escHtml(r.time)}</div></td>
-        <td><strong>${escHtml(r.customerName)}</strong><div style="font-size:12px; color:var(--muted);">${escHtml(r.phone)}</div></td>
+        <td><strong>${escHtml(r.customerName)}</strong><div style="font-size:12px; color:var(--muted);">${escHtml(normPhone(r.phone))}</div></td>
         <td><span class="badge badge-blue">${escHtml(r.route || "-")}</span></td>
         <td>
           <span class="badge ${r.type === 'Extra Jar' ? 'badge-amber' : 'badge-red'}">${escHtml(r.type)} ${r.qty ? '(' + r.qty + ' Jars)' : ''}</span>
@@ -1372,7 +1379,7 @@
     const warnEl = document.getElementById("qrHostingWarn");
     const warns = [];
     if (window.location.protocol === "file:") warns.push("File abhi local (file://) par open hai — phone se scan karne ke liye isse GitHub Pages/Netlify par host karein.");
-    if (!DEFAULT_SCRIPT_URL) warns.push("Customer ke phone par live data dikhane ke liye DEFAULT_SCRIPT_URL mein apna Apps Script /exec URL zaroor paste karein.");
+    if (!DEFAULT_SCRIPT_URL) warns.push("Customer ke phone par live data dikhane ke liye code mein DEFAULT_SCRIPT_URL ke andar apna Apps Script /exec URL zaroor paste karein.");
     warnEl.style.display = warns.length ? "block" : "none";
     warnEl.innerHTML = "⚠️ <strong>Setup Note:</strong> " + warns.join(" ");
   }
@@ -1404,12 +1411,28 @@
     return new URLSearchParams(window.location.search).has("order");
   }
 
+  function findCustomerByPhone(phone) {
+    const clean = normPhone(phone);
+    if (!clean) return null;
+    return state.customers.find(c => isCustActive(c) && normPhone(c.phone) === clean) || null;
+  }
+
   function renderPublicOrderScreen(forceRebuild = false) {
     const root = document.getElementById("publicRoot");
-    const savedPhone = localStorage.getItem(PUBLIC_PHONE_KEY) || "";
-    const matchedCust = savedPhone
-      ? state.customers.find(c => c.status === "Active" && c.phone === savedPhone)
-      : null;
+
+    // Jab tak Google Sheet se pehla sync chal raha hai, loading screen dikhayein
+    if (getScriptUrl() && !initialCloudSyncDone) {
+      root.innerHTML = `
+        <div class="public-screen"><div class="card public-card" style="text-align:center; padding:34px 24px;">
+          <div style="font-size:34px; margin-bottom:10px;">💧</div>
+          <h3 style="font-size:18px; font-weight:800;">Connecting to Plant Server...</h3>
+          <p style="font-size:13px; color:var(--muted); margin-top:6px;">Kripya 2 second rukhein, aapka data load ho raha hai.</p>
+        </div></div>`;
+      return;
+    }
+
+    const savedPhone = normPhone(localStorage.getItem(PUBLIC_PHONE_KEY) || "");
+    const matchedCust = savedPhone ? findCustomerByPhone(savedPhone) : null;
 
     if (matchedCust) {
       publicFormMounted = false;
@@ -1464,31 +1487,56 @@
       return;
     }
 
-    // Do not reset input if form is already mounted
     if (publicFormMounted && !forceRebuild && document.getElementById("pubLookupForm")) return;
     publicFormMounted = true;
+
+    const noUrlBanner = !getScriptUrl()
+      ? `<div class="warn-box" style="text-align:left; margin-bottom:14px;">⚠️ <strong>Demo Mode:</strong> Code mein <code>DEFAULT_SCRIPT_URL</code> blank hai, isliye abhi sirf demo numbers dikhenge.</div>`
+      : "";
 
     root.innerHTML = `
       <div class="public-screen"><div class="card public-card" style="text-align:center;">
         <span class="badge badge-blue">💧 ${escHtml(state.settings.plantName)}</span>
         <h2 style="font-size:22px; font-weight:900; margin:10px 0 4px;">Customer Jar Portal</h2>
-        <p style="font-size:13px; color:var(--muted); margin-bottom:18px;">Apna registered 10-digit mobile number daal kar apna bill dekhein ya extra jar order karein.</p>
+        <p style="font-size:13px; color:var(--muted); margin-bottom:16px;">Apna registered 10-digit mobile number daal kar apna bill dekhein ya extra jar order karein.</p>
+        ${noUrlBanner}
         <form id="pubLookupForm" onsubmit="lookupCustomerPhone(event)">
           <input id="pubPhoneInput" class="input" required inputmode="numeric" pattern="[0-9]{10}" maxlength="10" placeholder="Enter 10-digit mobile number" style="text-align:center; font-size:17px; font-weight:700; margin-bottom:14px;" oninput="this.value=this.value.replace(/\D/g,'').slice(0,10)" />
-          <button type="submit" class="btn btn-primary" style="width:100%; padding:13px;">View My Jar Card →</button>
+          <button id="pubLookupBtn" type="submit" class="btn btn-primary" style="width:100%; padding:13px;">View My Jar Card →</button>
         </form>
         <div id="pubLookupErr" style="color:#dc2626; font-size:12.5px; font-weight:600; margin-top:10px;"></div>
       </div></div>`;
   }
 
-  function lookupCustomerPhone(e) {
+  async function lookupCustomerPhone(e) {
     e.preventDefault();
-    const ph = document.getElementById("pubPhoneInput").value.replace(/\D/g, "");
-    const found = state.customers.find(c => c.status === "Active" && c.phone === ph);
-    if (!found) {
-      document.getElementById("pubLookupErr").textContent = "Is mobile number se koi active account nahi mila. Plant owner se number register karwayein.";
+    const ph = normPhone(document.getElementById("pubPhoneInput").value);
+    const errEl = document.getElementById("pubLookupErr");
+    const btn = document.getElementById("pubLookupBtn");
+
+    if (ph.length !== 10) {
+      errEl.textContent = "Kripya sahi 10-digit mobile number dalein.";
       return;
     }
+
+    errEl.textContent = "";
+    let found = findCustomerByPhone(ph);
+
+    // Agar local memory mein na mile toh ek baar live Google Sheet se fresh data check karein
+    if (!found && getScriptUrl()) {
+      btn.disabled = true;
+      btn.textContent = "Checking Server...";
+      await syncWithCloud(true);
+      found = findCustomerByPhone(ph);
+      btn.disabled = false;
+      btn.textContent = "View My Jar Card →";
+    }
+
+    if (!found) {
+      errEl.textContent = "Is mobile number se koi active account nahi mila. Plant owner se apna 10-digit number register karwayein.";
+      return;
+    }
+
     localStorage.setItem(PUBLIC_PHONE_KEY, ph);
     renderPublicOrderScreen(true);
   }
@@ -1510,7 +1558,7 @@
       time: nowTimeStr(),
       customerId: c.id,
       customerName: c.name,
-      phone: c.phone,
+      phone: normPhone(c.phone),
       route: c.route,
       type,
       qty,
@@ -1549,7 +1597,7 @@
     document.getElementById("publicRoot").style.display = "block";
     renderPublicOrderScreen(true);
     if (getScriptUrl()) {
-      syncWithCloud(false);
+      syncWithCloud(true);
       setInterval(() => syncWithCloud(false), 5000);
     }
   } else {
